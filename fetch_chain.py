@@ -13,6 +13,8 @@ Usage:
   python3 fetch_chain.py sites
   python3 fetch_chain.py fetch URL [--site amazon-uk] [--pool pool.txt]
                                    [--timeout 60] [--no-l3] [--out page.html]
+                                   [--selector CSS] [--engine direct]
+                                   [--kind product|article|listing|...]
 """
 import argparse
 import concurrent.futures
@@ -49,8 +51,23 @@ def build_url(site_name: str, keyword: str) -> str:
     return tpl
 
 
-def verdict_for(site_name: str, http: int, body: str) -> dict:
-    """Content verdict for any site. Never trust status alone."""
+def verdict_for(site_name: str, http: int, body: str,
+                kind: str = None) -> dict:
+    """Content verdict for any site. Never trust status alone.
+
+    With kind set, verdicts.py decides by target kind (product, article,
+    listing, profile, docs, jobs, realestate, thread, generic). Without
+    it, the site markers from sites.py decide, as before.
+    """
+    if kind:
+        if http != 200:
+            return {"ok": False, "reason": f"http={http} (not 200)"}
+        try:
+            import verdicts as V
+        except ImportError:
+            return {"ok": False, "reason": "verdicts.py missing"}
+        ok, reason = V.verdict(body or "", kind)
+        return {"ok": ok, "reason": f"kind={kind}: {reason}"}
     s = SITES.get(site_name or SITES.DEFAULT_SITE)
     b = body or ""
     if http == 401:
@@ -83,12 +100,18 @@ def verdict_for(site_name: str, http: int, body: str) -> dict:
     return {"ok": True, "reason": f"signals pass (len={len(b)})"}
 
 
-def l0_anon(url: str, timeout: int = 60) -> tuple:
+def l0_anon(url: str, timeout: int = 60, selector: str = None,
+            engine: str = None) -> tuple:
     """Anonymous Jina Reader request (no key). Return (http, body, err)."""
+    cmd = ["curl", "-sL", "--compressed", "--max-time", str(timeout),
+           "-w", "\n%{http_code}"]
+    if selector:
+        cmd += ["-H", f"X-Target-Selector: {selector}"]
+    if engine:
+        cmd += ["-H", f"X-Engine: {engine}"]
+    cmd.append(READER + url)
     try:
-        p = subprocess.run(
-            ["curl", "-sL", "--compressed", "--max-time", str(timeout),
-             "-w", "\n%{http_code}", READER + url],
+        p = subprocess.run(cmd,
             capture_output=True, text=True, errors="replace",
             timeout=timeout + 15)
     except Exception as e:  # noqa: BLE001
@@ -177,15 +200,37 @@ def _read_pool(pool_file: str, max_n: int) -> list:
 def fetch(url: str, site: str = "amazon-uk", key: str | None = None,
           proxies: list | None = None, pool_file: str | None = None,
           timeout: int = 60, use_l3: bool = True,
-          max_combo: int = 5) -> dict:
-    """Run L0 -> L1 -> L2 -> L3. First content-verified layer wins."""
+          max_combo: int = 5, selector: str = None,
+          engine: str = None, kind: str = None) -> dict:
+    """Run L0 -> L1 -> L2 -> L3. First content-verified layer wins.
+
+    A selector that matches nothing returns 422; the chain then retries
+    once without the selector instead of failing the fetch.
+    """
+    r = _fetch_once(url, site, key, proxies, pool_file, timeout, use_l3,
+                    max_combo, selector, engine, kind)
+    if (not r.get("ok") and selector
+            and any(t.get("http") == 422 for t in r.get("trace", []))):
+        r2 = _fetch_once(url, site, key, proxies, pool_file, timeout,
+                         use_l3, max_combo, None, engine, kind)
+        r2["trace"] = r.get("trace", []) + [
+            {"layer": "selector-fallback", "http": 422, "len": 0,
+             "ok": r2.get("ok", False),
+             "reason": f"selector {selector!r} matched nothing, "
+                       "retried without it"}] + r2.get("trace", [])
+        return r2
+    return r
+
+
+def _fetch_once(url, site, key, proxies, pool_file, timeout, use_l3,
+                max_combo, selector, engine, kind) -> dict:
     site = (site or "amazon-uk").lower()
     key = key or JC.jina_key()
     trace = []
 
     # L0: anonymous Jina
-    c0, b0, e0 = l0_anon(url, timeout)
-    v0 = verdict_for(site, c0, b0)
+    c0, b0, e0 = l0_anon(url, timeout, selector, engine)
+    v0 = verdict_for(site, c0, b0, kind)
     trace.append({"layer": "L0-anon-jina", "http": c0,
                   "len": len(b0), "ok": v0["ok"], "reason": v0["reason"]})
     if v0["ok"]:
@@ -195,8 +240,9 @@ def fetch(url: str, site: str = "amazon-uk", key: str | None = None,
 
     # L1: keyed Jina
     if key:
-        r1 = JC.jina_fetch(url, key=key, timeout=timeout)
-        v1 = verdict_for(site, r1.get("http", 0), r1.get("body", ""))
+        r1 = JC.jina_fetch(url, key=key, timeout=timeout,
+                           selector=selector, engine=engine)
+        v1 = verdict_for(site, r1.get("http", 0), r1.get("body", ""), kind)
         trace.append({"layer": "L1-keyed-jina", "http": r1.get("http"),
                       "len": r1.get("len", 0), "ok": v1["ok"],
                       "reason": v1["reason"]})
@@ -226,8 +272,9 @@ def fetch(url: str, site: str = "amazon-uk", key: str | None = None,
                       "reason": f"pool={min(len(pool), 50)} "
                                 f"gate-alive={len(alive)}"})
         for px in alive[:max_combo]:
-            r2 = JC.jina_fetch(url, proxy=px, key=key, timeout=timeout)
-            v2 = verdict_for(site, r2.get("http", 0), r2.get("body", ""))
+            r2 = JC.jina_fetch(url, proxy=px, key=key, timeout=timeout,
+                               selector=selector, engine=engine)
+            v2 = verdict_for(site, r2.get("http", 0), r2.get("body", ""), kind)
             trace.append({"layer": f"L2-combo {px}",
                           "http": r2.get("http"), "len": r2.get("len", 0),
                           "ok": v2["ok"], "reason": v2["reason"]})
@@ -247,7 +294,7 @@ def fetch(url: str, site: str = "amazon-uk", key: str | None = None,
     if use_l3:
         lr = l3_fetch(url, pool, timeout)
         if lr.get("ok") == "maybe":
-            v3 = verdict_for(site, lr["http"], lr.get("body", ""))
+            v3 = verdict_for(site, lr["http"], lr.get("body", ""), kind)
             trace.append({"layer": lr["via"], "http": lr["http"],
                           "len": lr["len"], "ok": v3["ok"],
                           "reason": v3["reason"]})
@@ -297,6 +344,15 @@ def main(argv=None) -> int:
     f.add_argument("--no-l3", action="store_true",
                    help="stop after Jina layers")
     f.add_argument("--out", default=None, help="save winner body to file")
+    f.add_argument("--selector", default=None,
+                   help="CSS target selector (token budget)")
+    f.add_argument("--engine", default=None,
+                   choices=[None, "direct", "browser", "cf-browser-rendering"],
+                   help="Jina engine; direct is far faster on "
+                        "server-rendered pages")
+    f.add_argument("--kind", default=None,
+                   help="verdict kind: product|article|listing|profile|"
+                        "docs|jobs|realestate|thread|generic")
     a = ap.parse_args(argv)
 
     if a.cmd == "sites":
@@ -343,7 +399,8 @@ def main(argv=None) -> int:
         return 2
     if a.cmd == "fetch":
         r = fetch(a.url, site=a.site, pool_file=a.pool,
-                  timeout=a.timeout, use_l3=not a.no_l3)
+                  timeout=a.timeout, use_l3=not a.no_l3,
+                  selector=a.selector, engine=a.engine, kind=a.kind)
         show = {k: r.get(k) for k in
                 ("ok", "via", "site", "http", "len", "reason", "error")}
         show["trace"] = r.get("trace", [])

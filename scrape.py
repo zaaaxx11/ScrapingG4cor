@@ -5,6 +5,9 @@ small modules next to this file. No logic lives here.
 
 Usage:
   python3 scrape.py fetch URL [--site KEY] [--pool pool.txt] [--out page.md]
+                              [--selector CSS] [--engine direct] [--kind KIND]
+  python3 scrape.py collection URL [--kind KIND] [--page-size N] [--out dir]
+  python3 scrape.py qa DIR [--fields a,b] [--reported-total N]
   python3 scrape.py sites                       # builtin + your targets
   python3 scrape.py my-sites                    # your targets only
   python3 scrape.py add-site KEY URL [--kind K] [--price P] [--ok O]
@@ -19,7 +22,7 @@ Chain per fetch (cheapest working layer wins, content-verified):
 import sys
 
 COMMANDS = ("fetch", "sites", "my-sites", "add-site", "remove-site",
-            "hunt", "prep", "key")
+            "hunt", "prep", "key", "collection", "qa")
 
 
 def usage() -> int:
@@ -46,6 +49,10 @@ def main(argv=None) -> int:
         if cmd == "prep":
             return HW.main(["prep", *rest])
         return HW.main(["hunt", *rest])
+
+    if cmd in ("collection", "qa"):
+        import collection_cli as CC
+        return CC.main([cmd, *rest])
 
     if cmd == "key":
         import get_key as GK
