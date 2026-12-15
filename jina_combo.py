@@ -68,7 +68,7 @@ def cmd_set_key(raw: str) -> int:
 
 def jina_fetch(url: str, proxy: str = None, selector: str = None,
                timeout: int = 60, no_cache: bool = True,
-               key: str = None) -> dict:
+               key: str = None, engine: str = None) -> dict:
     """1 Jina Reader request. Return result dict + content stats.
 
     Key automatic from jina_key() if omitted. Without a key = 20 RPM
@@ -89,6 +89,8 @@ def jina_fetch(url: str, proxy: str = None, selector: str = None,
         cmd += ["-H", f"X-Proxy-Url: {proxy}"]
     if selector:
         cmd += ["-H", f"X-Target-Selector: {selector}"]
+    if engine:
+        cmd += ["-H", f"X-Engine: {engine}"]
     cmd.append(READER + target)
     try:
         p = subprocess.run(cmd, capture_output=True, text=True,
@@ -111,7 +113,8 @@ def jina_fetch(url: str, proxy: str = None, selector: str = None,
                 "body_head": body[:300]}
     stats = _stats(body)
     stats.update({"ok": True, "http": code, "proxy": proxy or "(no proxy)",
-                  "selector": selector or "(default)", "len": len(body)})
+                  "selector": selector or "(default)",
+                  "engine": engine or "(default)", "len": len(body)})
     stats["body"] = body
     return stats
 
