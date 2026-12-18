@@ -174,3 +174,16 @@ by content, never by gate alone. Gate 202 is NOT success.
 ## License
 
 MIT, see `LICENSE`.
+
+## v1.2.0: completeness reconciliation
+
+Silent incompleteness is the failure mode this release targets: a renderer
+dropping listing items with no error, short pages read as end-of-catalog,
+and done-marker counts inflated by seeded folders. New `reconcile.py`
+helpers (multiset diff, sitemap URL index, set-intersection completion,
+pagination stop rule) with `test_reconcile.py` fixtures from real failure
+modes. Skill rules 12-19 cover reconciliation, cheap audit selectors,
+multi-representation recovery, pagination, completion checks, rate-limit
+aware parallelism, key rotation with recovery probing, and supervision
+that survives machine replacement. General-purpose: any collection kind,
+not only products.

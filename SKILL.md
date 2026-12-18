@@ -1,7 +1,7 @@
 ---
 name: scrapingg4cor
 description: "Free scraper for anything — one command, cheapest working layer wins (anonymous Jina → keyed Jina → key+free proxy → local). Any target kind, content verdicts, no paid API."
-version: 1.1.0
+version: 1.2.0
 metadata:
   hermes:
     tags: [scraping, jina, free-proxy, all-sites, content-verdict]
@@ -101,3 +101,47 @@ never committed. `scrape.py key set` strips pasted spaces automatically.
 11. **Cross-check is part of done.** Compare coverage against the site's
     reported total, count missing fields, refetch a random sample live and
     diff against the export. Internal QA alone misses render gaps.
+12. **Reconciliation before complete.** Renderers can silently drop a
+    subset of listing items (variant/price-drop tiles) with no error,
+    undercounting 15-20% while every checkpoint says done. After the main
+    pass, audit true count per collection against captured count, recover
+    missing records only, merge, re-export. Never call output complete
+    without this or explicit user approval to skip it. Disclose unresolved
+    records with counts in the delivery README.
+13. **Audit with the cheapest enumeration.** Recon must find the narrowest
+    selector that lists all records (names/titles/IDs, ~19 tokens/record
+    measured) separate from the full-record selector. Compare multisets,
+    not counts, when duplicate names exist. Only short collections get
+    expensive recovery.
+14. **Recovery needs multiple representations.** No single listing form
+    was complete everywhere: markdown tiles dropped items, text-format
+    tiles had all items and fields but no URLs, a link selector had all
+    items with URLs but no fields, and the sitemap resolved most missing
+    URLs offline for free. Recovery chain: missing by name, fields from
+    the complete representation, URL from sitemap, then link selector,
+    then site search. Guard against recommendation-carousel contamination
+    in full-page fetches.
+15. **Pagination must not trust page size.** Some templates 422 on an
+    explicit page-size parameter and only work at default size; others
+    return short pages mid-catalog. Stop only when a page adds no new
+    record IDs or an offset ceiling hits. Keep partial page results when
+    a later page fails instead of discarding the collection.
+16. **Completion is a set intersection.** A seeded folder from an earlier
+    scrape made the raw done-marker count reach target while the last
+    collection still ran. Complete means every target has a done marker;
+    extras outside the target list never count.
+17. **Parallelism optimum is set by the rate limit.** Concurrency past
+    the provider limit causes 429s and retry sleeps that hold worker
+    slots, making the job slower. Cap concurrent requests with a shared
+    semaphore sized to limit and latency. Fetch page one alone, then
+    batch pages in parallel only if the catalog is that large.
+18. **Rotate keys, fall back, probe recovery.** On exhaustion signals
+    rotate credentials concurrency-safely (only the first worker to see
+    a key die advances rotation), fall back to paced anonymous, and probe
+    all keys periodically while anonymous because balances can return.
+    Notify once on dropping to anonymous with checkpoint state. Raw keys
+    never travel in chat; use secure capture.
+19. **Supervision survives machine replacement.** Canonical service unit
+    lives in the workspace; a watchdog reinstalls/restarts it after VM
+    replacement with a scheduled backstop. Checkpoints in persistent
+    storage are the real state. Never run two collector copies at once.
